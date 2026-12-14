@@ -1,0 +1,20 @@
+flowchart TB
+    INI["simulations/mobilityfl.ini<br/>공통 시간·통신·학습 엔진 파라미터"] --> MODE{"실험 설정"}
+    MODE -->|MobilityFlFedAvg / Direct| DIRECT["mode=direct<br/>차량 → RSU UPDATE"]
+    MODE -->|MobilityFlFedAvgHFL| HFL["mode=proposed<br/>이동 군집·대표 교체 사용<br/>조기 집계 비활성"]
+    MODE -->|MobilityFlProposed| PROP["HFL 경로 + 조기 집계·RSU 수락 확인·기여 차량 ID 중복 시 재집계"]
+    MODE -->|Fixed / Mobility| ALT["고정 ID 군집 또는 이동성 점수 군집"]
+    MODE -->|NoBackup / NoFairness / NoRotation| ABL["Proposed의 기능별 제거 실험"]
+    MODE -->|Static / RotationTest / LossTest| TEST["정적 6차량·강제 인계·패킷 손실 시험"]
+    DIRECT --> MOVING["ClusterSumoScenario.ned"]
+    HFL --> MOVING
+    PROP --> MOVING
+    ALT --> MOVING
+    ABL --> MOVING
+    TEST --> STATIC["ClusterScenario.ned"]
+    MOVING --> SUMO["100_map.sumo.cfg<br/>도로망·차량 경로·건물·최대 동시 차량 100"]
+    MOVING --> RADIO["INET 802.11p 5.9 GHz<br/>VeinsSimpleObstacleLoss 건물 감쇠"]
+    STATIC --> UNIT["UnitDiskRadioMedium<br/>AckingWirelessInterface"]
+    MOVING --> APP["MobilityFlApp.ned<br/>RSU 1개 + SUMO가 생성한 차량 앱"]
+    STATIC --> APP
+    APP --> PARAM["MobilityFlApp.cc가 모드·기한·엔진·포트를 읽음"]

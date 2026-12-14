@@ -1,0 +1,81 @@
+sequenceDiagram
+    autonumber
+    participant RSU as 도로변 서버 MobilityFlApp
+    participant CH as 대표 차량 MobilityFlApp
+    participant CM as 일반 차량 MobilityFlApp
+    participant RADIO as INET/Veins UDP
+    participant BRIDGE as MobilityFlBridge TSV
+    participant PY as Python Engine
+
+    RSU->>BRIDGE: init
+    BRIDGE->>PY: 초기 모델 요청
+    PY-->>BRIDGE: 초기 모델 토큰·크기
+    BRIDGE-->>RSU: 초기 모델 토큰·크기
+    loop 각 라운드
+        RSU->>RADIO: ANNOUNCE + MODEL 전송 패킷 멀티캐스트
+        alt direct FedAvg
+            RADIO-->>CM: RSU MODEL 전부 도착 후 complete(MODEL)
+            Note over CM: 수신 완료 + trainDelay / computeCapacity 후 학습
+            CM->>BRIDGE: train(기준 토큰, 차량 ID, 라운드)
+            BRIDGE->>PY: 이 차량에 배정된 훈련 데이터로 SGD
+            PY-->>BRIDGE: 학습 모델 토큰·표본 수
+            BRIDGE-->>CM: 학습 모델 토큰·표본 수
+            CM->>RADIO: UPDATE 전송 패킷을 RSU에 유니캐스트
+            RADIO-->>RSU: 패킷 모두 수신·검증 후 UPDATE accept()
+        else 군집형 FedAvgHFL / Proposed / Fixed / Mobility
+            RADIO-->>CH: RSU MODEL 전부 도착 후 complete(MODEL)
+            CH->>RADIO: MODEL 전송 패킷 멀티캐스트
+            RADIO-->>CM: 대표 MODEL 전부 도착 후 complete(MODEL)
+            Note over CH,CM: 각자 수신 완료 + 계산 지연 후 학습
+            CH->>BRIDGE: train(기준 토큰, 대표 ID, 라운드)
+            CM->>BRIDGE: train(기준 토큰, 회원 ID, 라운드)
+            BRIDGE->>PY: 각 차량에 배정된 훈련 데이터로 SGD
+            PY-->>BRIDGE: 각 차량의 학습 모델 토큰·표본 수
+            BRIDGE-->>CH: 대표의 학습 모델 정보
+            BRIDGE-->>CM: 회원의 학습 모델 정보
+            CH->>CH: 대표의 로컬 학습 모델을 accept()로 등록
+            CM->>RADIO: UPDATE 전송 패킷을 대표에 유니캐스트
+            RADIO-->>CH: 패킷 모두 수신·검증 후 UPDATE accept()
+            CH->>RADIO: UPDATE 수락 ACK를 회원에 유니캐스트
+            alt Proposed: 조기 집계 활성
+                opt 예상 전송 시간과 여유 시간 안에 RSU 범위 이탈 예상 시각·RSU 마감 전에 보낼 수 있어 군집 마감보다 일찍 전송 시작
+                    CH->>BRIDGE: aggregate(아직 제출하지 않은 모델)
+                    BRIDGE->>PY: 표본 수 가중 평균
+                    PY-->>BRIDGE: 집계 모델 토큰
+                    BRIDGE-->>CH: 집계 모델 토큰
+                    CH->>RADIO: AGGREGATE 배치 조기 전송
+                    RADIO-->>RSU: 패킷 모두 수신 후 기여 차량 ID 중복 검사
+                    RSU->>RADIO: AGGREGATE_ACK 또는 AGGREGATE_CONFLICT
+                    RADIO-->>CH: 수락 확인 또는 중복 ID 통지, 남은 원본 모델 재집계·재전송
+                end
+                opt 군집 마감 때 미제출 입력이 남음
+                    CH->>BRIDGE: aggregate(남은 모델)
+                    BRIDGE->>PY: 표본 수 가중 평균
+                    PY-->>BRIDGE: 최종 배치 토큰
+                    BRIDGE-->>CH: 최종 배치 토큰
+                    CH->>RADIO: 남은 AGGREGATE 배치 전송
+                    RADIO-->>RSU: 기한 전 패킷 모두 도착한 배치만 accept()
+                end
+            else 일반 계층형 최종 집계
+                CH->>BRIDGE: aggregate(수락한 모든 모델)
+                BRIDGE->>PY: 표본 수 가중 평균
+                PY-->>BRIDGE: 집계 모델 토큰
+                BRIDGE-->>CH: 집계 모델 토큰
+                CH->>RADIO: AGGREGATE 전송
+                RADIO-->>RSU: 기한 전 패킷 모두 도착한 배치만 accept()
+            end
+        end
+        alt RSU에 수락 모델이 있음
+            RSU->>BRIDGE: aggregate(수락된 모델 토큰들)
+            BRIDGE->>PY: 새 공통 모델 생성
+            PY-->>BRIDGE: 새 공통 모델 토큰
+            BRIDGE-->>RSU: 새 공통 모델 토큰
+        else 수락 모델 없음
+            RSU->>RSU: 이전 공통 모델 유지
+        end
+        RSU->>BRIDGE: evaluate(확정 공통 모델, 라운드, 시뮬레이션 시각)
+        BRIDGE->>PY: 별도 테스트 데이터로 측정
+        PY-->>BRIDGE: 테스트 정확도·테스트 손실
+        BRIDGE-->>RSU: 테스트 정확도·테스트 손실
+        RSU->>RSU: round_summary 기록·다음 라운드 예약
+    end

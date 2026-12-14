@@ -1,0 +1,75 @@
+flowchart TB
+    subgraph ENTRY["1. 실행 경로와 입력"]
+        PS["run-mobilityfl.ps1<br/>설정·시드·실행 폴더·manifest 생성"]
+        IDE["MobilityFl.launch / IDE<br/>mobilityfl.ini로 직접 실행"]
+        CFG["mobilityfl.ini<br/>실험 방식·타이머·무선·오류 주입"]
+        NET["ClusterSumoScenario.ned 또는 ClusterScenario.ned<br/>RSU와 차량 모듈 구성"]
+        SUMO["SUMO 설정·도로·차량 경로<br/>차량의 실제 이동 이벤트"]
+    end
+
+    subgraph PROCESS["2. Python 학습 엔진 시작: 실행 경로에 따라 하나만 선택"]
+        EXT["PowerShell 실행기<br/>flbridge.server 선행 실행<br/>engineAutoStart=false"]
+        AUTO["MobilityFlEngine.cc<br/>IDE에서 Python 자식 프로세스 시작<br/>engineAutoStart=true"]
+        SERVER["flbridge/server.py<br/>request.tsv 수신·타입 검증·작업 분배"]
+    end
+
+    subgraph CPP["3. OMNeT++ 차량·RSU 앱: MobilityFlApp.h의 상태를 공유"]
+        TIMER["MobilityFlApp.cc<br/>initialize / start / handleMessage<br/>타이머별 함수 호출"]
+        CLUSTER["MobilityFlClustering.cc<br/>비콘·이웃·가입·대표 선정"]
+        ROTATE["MobilityFlRotation.cc<br/>백업·인계·대표 교체"]
+        REPAIR["MobilityFlRecovery.cc<br/>누락된 MODEL 재요청"]
+        LEARN["MobilityFlLearning.cc<br/>라운드 시작·차량별 로컬 학습 요청·수신 모델 수락·마감"]
+        EARLY["MobilityFlIncremental.cc<br/>Proposed의 조기 집계·재시도"]
+        RECEIPT["MobilityFlAggregateReceipt.cc<br/>RSU 수락 ACK·기여 차량 ID 중복 처리"]
+        WIRE["MobilityFlTransport.cc + MobilityFlChunk.msg<br/>모델 전송 패킷 생성·송신·수신 검증"]
+        BRIDGE["MobilityFlBridge.cc<br/>동기식 TSV 요청·응답"]
+        EVENT["MobilityFlEventLog.cc<br/>차량별·RSU별 이벤트 CSV"]
+    end
+
+    subgraph PY["4. Python: 실제 모델 가중치를 보관하고 계산"]
+        DATA["flbridge/data.py<br/>공식 훈련·테스트 세트와 차량별 훈련 분할"]
+        MODEL["flbridge/models.py<br/>CNN 또는 MLP"]
+        ENGINE["flbridge/engine.py<br/>토큰 → 실제 텐서 Snapshot"]
+        TRAIN["Engine.train<br/>해당 차량의 훈련 데이터로 SGD<br/>새 가중치·토큰·서명 생성"]
+        AGG["Engine.aggregate<br/>C++ 앱이 수신 완료·수락한 모델 토큰을 전달받아 표본 수로 가중 평균"]
+        EVAL["Engine.evaluate<br/>확정 공통 모델을 별도 테스트 세트로 측정"]
+        RECORD["flbridge/records.py<br/>학습·집계·평가·RPC 기록과 체크포인트"]
+    end
+
+    subgraph POST["5. 실행 종료 후"]
+        ANALYZE["mobilityfl/analyze.py<br/>참여율·앱 계층 송신 바이트·그래프"]
+        VERIFY["mobilityfl/verify.py<br/>패킷 이벤트·scalar·RPC·모델 결과 대조"]
+    end
+
+    PS --> CFG --> NET --> TIMER
+    IDE --> CFG
+    PS --> EXT --> SERVER
+    IDE --> AUTO --> SERVER
+    SUMO --> NET
+    NET -->|이동·무선 이벤트| WIRE
+    TIMER -->|TICK| CLUSTER
+    TIMER -->|ROUND·TRAIN·CLOSE| LEARN
+    TIMER -->|SEND·SEND_CONTROL| WIRE
+    TIMER -->|EARLY_AGGREGATE·RETRY_AGGREGATE| EARLY
+    WIRE -->|제어 패킷| CLUSTER
+    WIRE -->|MODEL·UPDATE·AGGREGATE 전송 패킷 모두 도착| LEARN
+    CLUSTER --> ROTATE --> WIRE
+    CLUSTER --> REPAIR --> WIRE
+    LEARN -->|조기 집계 가능 여부| EARLY -->|AGGREGATE 배치| WIRE
+    WIRE -->|RSU의 AGGREGATE_ACK 또는 기여 차량 ID 일부 중복 응답 수신| RECEIPT --> EARLY
+    TIMER -->|"start(): init"| BRIDGE
+    LEARN -->|train·aggregate·evaluate| BRIDGE --> SERVER
+    SERVER --> ENGINE
+    DATA --> ENGINE
+    MODEL --> ENGINE
+    ENGINE --> TRAIN --> ENGINE
+    ENGINE --> AGG --> ENGINE
+    ENGINE --> EVAL --> RECORD
+    ENGINE --> RECORD
+    SERVER -->|토큰·크기·표본 수·평가값| BRIDGE
+    TIMER --> EVENT
+    WIRE --> EVENT
+    EVENT --> ANALYZE
+    EVENT --> VERIFY
+    RECORD --> ANALYZE
+    RECORD --> VERIFY

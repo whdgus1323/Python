@@ -1,0 +1,25 @@
+flowchart LR
+    subgraph CPP["C++ / 무선 시뮬레이터"]
+        MODEL["MODEL<br/>이전 공통 모델 토큰·크기"]
+        UPDATE["UPDATE<br/>차량 학습 모델 토큰·표본 수"]
+        AGG["AGGREGATE<br/>대표 집계 토큰·기여자"]
+        CHUNK["MobilityFlChunk.msg<br/>모델 전송 패킷의 chunkIndex·chunkCount·transferId"]
+        RX["같은 전송 ID의 모든 패킷 도착·송신 권한·기한 검사"]
+    end
+    subgraph PY["Python / 실제 텐서"]
+        STORE["Engine.models[token] = Snapshot<br/>전체 가중치 벡터·기준·라운드·기여자"]
+        TRAIN["train(): SGD로 새 가중치 생성"]
+        AVERAGE["aggregate(): 수락 모델의 표본 수 가중 평균"]
+        TEST["evaluate(): 별도 테스트 세트의 정확도·손실"]
+    end
+    STORE -->|토큰·실제 텐서 바이트 수를 전송 길이로 사용| MODEL
+    MODEL --> CHUNK --> RX
+    RX -->|MODEL 전달 성공 후| TRAIN
+    TRAIN --> STORE
+    TRAIN -->|토큰·표본 수| UPDATE --> CHUNK
+    RX -->|군집 마감 또는 조기 집계 시 수락된 차량 모델 토큰 전달| AVERAGE
+    AVERAGE --> STORE
+    AVERAGE -->|토큰·기여자| AGG --> CHUNK
+    RX -->|RSU 마감 시 수락된 집계 모델 토큰 전달| AVERAGE
+    AVERAGE -->|확정 공통 모델| TEST
+    TEST --> METRIC["engine/metrics.csv<br/>평가 결과; 가중치 업데이트 명령이 아님"]

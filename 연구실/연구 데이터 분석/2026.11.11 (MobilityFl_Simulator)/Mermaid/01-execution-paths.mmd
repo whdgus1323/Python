@@ -1,0 +1,24 @@
+flowchart TB
+    subgraph BUILD["빌드"]
+        BC["build.cmd"] --> BP["build.ps1<br/>OMNeT++ 번들 Bash 선택"]
+        BP --> BS["build.sh<br/>PATH·OMNETPP_CONFIGFILE"]
+        BS --> MK["Makefile + src/makefrag<br/>opp_makemake / C++17"]
+        MK --> DLL["src/MobilityFl 공유 라이브러리"]
+    end
+    subgraph RUNNER["PowerShell 실험 실행"]
+        RC["run-mobilityfl.cmd"] --> RP["run-mobilityfl.ps1"]
+        RP --> SYNC["uv sync --locked<br/>Python 의존성 설치·동기화"]
+        SYNC --> DIR["실행 폴더·learning-config.json·manifest.json 생성"]
+        DIR --> PYS["Python flbridge.server 시작·ready 대기"]
+        PYS --> OPP["opp_run.exe<br/>engineAutoStart=false"]
+        OPP --> STOP["shutdown 요청·엔진 기록 저장·manifest 완료"]
+    end
+    subgraph IDE_RUN["IDE 실행"]
+        LAUNCH["MobilityFl.launch"] --> INI["simulations/mobilityfl.ini"]
+        INI --> OPP2["opp_run.exe / Qtenv"]
+        OPP2 --> AUTO["RSU MobilityFlEngine.cc<br/>engineAutoStart=true일 때 Python 시작"]
+        AUTO --> PYS2["Python flbridge.server"]
+    end
+    COMPARISON["mobilityfl/run-comparison.ps1<br/>설정 × 시드 순차 반복"] --> RP
+    DLL --> OPP
+    DLL --> OPP2
